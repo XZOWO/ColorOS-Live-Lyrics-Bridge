@@ -211,7 +211,7 @@ public final class ArtworkTrackIdentityPolicy {
     /**
      * Controller metadata in a live-lyric form of {@code canonical}. The weak form also matches
      * the next track by an artist named like the previous title ("Queen" then a Queen song), so
-     * it additionally needs the same non-empty album.
+     * it additionally needs the same non-empty album or the same non-empty host media ID.
      */
     private static boolean isMetadataLyricDrift(Metadata canonical, Metadata metadata) {
         if (canonical == null || metadata == null) {
@@ -224,7 +224,9 @@ public final class ArtworkTrackIdentityPolicy {
                         canonical.title(), canonical.artist(), title, artist)) {
             return true;
         }
-        return !canonical.album().isEmpty() && canonical.album().equals(metadata.album())
+        boolean sameAlbum = !canonical.album().isEmpty() && canonical.album().equals(metadata.album());
+        boolean sameMediaId = !canonical.mediaId().isEmpty() && canonical.mediaId().equals(metadata.mediaId());
+        return (sameAlbum || sameMediaId)
                 && TrackIdentity.isWeakLiveLyricInTitleIdentity(
                         canonical.title(), canonical.artist(), title, artist);
     }

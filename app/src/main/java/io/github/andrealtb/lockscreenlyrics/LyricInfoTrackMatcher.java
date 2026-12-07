@@ -248,9 +248,11 @@ final class LyricInfoTrackMatcher {
     }
 
     /**
-     * Whether {@code candidateLine} is exactly one line of the payload's lyric, translation or
-     * raw lyric, ignoring timestamps, case, spacing and punctuation. Substring matches are not
-     * accepted: an album track's title commonly occurs inside another track's lines.
+     * Whether {@code candidateLine} matches one line of the payload's lyric, translation, or raw
+     * lyric (ignoring timestamps, case, spacing, and punctuation). Accepts Bluetooth-truncated
+     * prefixes of at least 6 normalized characters covering half the line (or at least 10 chars)
+     * and bilingual combined updates starting with a full payload line ({@code >= 6} chars).
+     * Short words and mid-line substrings remain rejected so album titles like "Love" never false-match.
      */
     static boolean payloadContainsLyricLine(
             LyricInfoContract.Payload payload,
@@ -259,7 +261,36 @@ final class LyricInfoTrackMatcher {
             return false;
         }
         String normQuery = normalizeCompactLyricText(candidateLine);
-        return !normQuery.isEmpty() && lyricLinesOf(payload).contains(normQuery);
+        if (normQuery.isEmpty()) {
+            return false;
+        }
+        Set<String> lines = lyricLinesOf(payload);
+        return lines.contains(normQuery) || matchesNormalizedLyricLine(lines, normQuery);
+    }
+
+    private static boolean matchesNormalizedLyricLine(Set<String> lines, String normQuery) {
+        if (lines.isEmpty()) {
+            return false;
+        }
+        int queryLen = normQuery.length();
+        for (String line : lines) {
+            if (line == null || line.isEmpty()) {
+                continue;
+            }
+            if (line.equals(normQuery)) {
+                return true;
+            }
+            int lineLen = line.length();
+            if (line.startsWith(normQuery)
+                    && queryLen >= 6
+                    && (queryLen >= 10 || queryLen * 2 >= lineLen)) {
+                return true;
+            }
+            if (normQuery.startsWith(line) && lineLen >= 6) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final class LyricLineIndex {

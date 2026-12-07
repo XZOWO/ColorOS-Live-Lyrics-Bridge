@@ -2647,7 +2647,7 @@ public final class LockscreenLyricsModule extends XposedModule {
                 SystemUiLiveLyricIdentity.Resolution identity = systemUiMediaIdentity.resolveLoad(
                         metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),
                         metadata.getLong(MediaMetadata.METADATA_KEY_DURATION),
-                        currentLyricProviderPayload, origPayload,
+                        systemUiMediaIdentity.matchingPayload(currentLyricProviderPayload), origPayload,
                         lastSystemUiSongName, lastSystemUiArtistName, title, artist);
                 LyricInfoContract.NormalizedPayload normalizedPayload = applyModuleContentCleanup(
                         originalPayload, identity.title, identity.artist, false);
@@ -2864,7 +2864,8 @@ public final class LockscreenLyricsModule extends XposedModule {
     }
 
     private boolean tryBindCurrentLyricProvider(String packageName, String songName, String artistName) {
-        LyricInfoContract.Payload payload = currentLyricProviderPayload;
+        LyricInfoContract.Payload payload =
+                systemUiMediaIdentity.matchingPayload(currentLyricProviderPayload);
         if (payload == null || TextUtils.isEmpty(packageName)) {
             return false;
         }
@@ -2919,7 +2920,9 @@ public final class LockscreenLyricsModule extends XposedModule {
         }
         if (!TextUtils.isEmpty(title)
                 && currentLyricProviderPayload != null
-                && !payloadMatchesTrack(currentLyricProviderPayload, title, artist)) {
+                && !payloadMatchesTrack(
+                        systemUiMediaIdentity.matchingPayload(currentLyricProviderPayload),
+                        title, artist)) {
             clearSystemUiLyricModelForTrackChange(title, artist);
             currentLyricProviderPackage = "";
             lastSystemUiPackageSupported = false;
@@ -2930,6 +2933,7 @@ public final class LockscreenLyricsModule extends XposedModule {
         }
         traceLyricModelState("provider-cleared", currentWordLyricModel);
         currentLyricProviderPayload = null;
+        systemUiMediaIdentity.clearBoundOriginalPayload();
         currentLyricObservedTrackKey = "";
         currentLyricProviderPackage = "";
         lastSystemUiPackageSupported = false;
@@ -2945,7 +2949,7 @@ public final class LockscreenLyricsModule extends XposedModule {
         currentCleanupSnapshotTitle = "";
         currentCleanupSnapshotArtist = "";
         latestSystemUiLyricLoadContext = null;
-        systemUiMediaIdentity.clear();
+        if (TextUtils.isEmpty(title)) systemUiMediaIdentity.clear();
         mainHandler.post(() -> {
             if (currentWordLyricModel == null) deactivateSystemUiLyricModeAfterSurfaceHidden();
         });
@@ -2995,7 +2999,8 @@ public final class LockscreenLyricsModule extends XposedModule {
         float speed = mediaData.getFloat("playbackSpeed", 1f);
         long computedPosition = computeSeedlingPosition(state, storedPosition, lastPositionUpdateTime, speed);
         boolean liveLyricInTitleUpdate = hasSystemUiTrackTitle && systemUiMediaIdentity.isSeedlingLiveLyric(
-                currentLyricProviderPayload, lastSystemUiSongName, lastSystemUiArtistName, songName, artistName);
+                systemUiMediaIdentity.matchingPayload(currentLyricProviderPayload),
+                lastSystemUiSongName, lastSystemUiArtistName, songName, artistName);
         String previousTrackKey = buildTrackKey(lastSystemUiSongName, lastSystemUiArtistName);
         String nextTrackKey = buildTrackKey(songName, artistName);
         boolean systemUiTrackIdentityChanged = hasSystemUiTrackTitle && !liveLyricInTitleUpdate
@@ -3006,8 +3011,11 @@ public final class LockscreenLyricsModule extends XposedModule {
         boolean systemUiTrackChanged = hasSystemUiTrackTitle && !liveLyricInTitleUpdate
                 && lastSystemUiPackageSupported && !TextUtils.isEmpty(lastSystemUiSongName)
                 && !previousTrackKey.equals(nextTrackKey);
-        if (systemUiTrackChanged && !payloadMatchesTrack(currentLyricProviderPayload, songName, artistName)) {
+        if (systemUiTrackChanged && !payloadMatchesTrack(
+                systemUiMediaIdentity.matchingPayload(currentLyricProviderPayload),
+                songName, artistName)) {
             clearSystemUiLyricModelForTrackChange(songName, artistName);
+            systemUiMediaIdentity.clear();
         }
         if (systemUiTrackChanged) {
             resetSystemUiPlaybackPositionForTrackChange(songName, artistName, "media track change");
@@ -3076,6 +3084,7 @@ public final class LockscreenLyricsModule extends XposedModule {
         beginOfficialLyricTrackHandoff("SystemUI track changed");
         traceLyricModelState("track-cleared", currentWordLyricModel);
         currentLyricProviderPayload = null;
+        systemUiMediaIdentity.clearBoundOriginalPayload();
         currentLyricObservedTrackKey = "";
         systemUiHasOfficialLyric = false;
         CompatibilityStatus.global().invalidateLyricObservations();
@@ -3084,7 +3093,7 @@ public final class LockscreenLyricsModule extends XposedModule {
         currentWordLyricModelSignature = "";
         currentWordLyricModelTrackKey = "";
         latestSystemUiLyricLoadContext = null;
-        systemUiMediaIdentity.clear();
+        if (TextUtils.isEmpty(title)) systemUiMediaIdentity.clear();
         screenTimeout.clearScreenTimeoutLyricEvidence();
         mainHandler.post(() -> {
             translationTracker.refreshTranslationActionViewVisibility();
@@ -3286,6 +3295,7 @@ public final class LockscreenLyricsModule extends XposedModule {
         }
 
         rememberCurrentCleanupSnapshot(originalPayload, observedTitle, observedArtist);
+        systemUiMediaIdentity.rememberBoundOriginalPayload(originalPayload, payload);
         acceptCurrentLyricProvider(
                 chain,
                 payload,

@@ -447,6 +447,31 @@ public final class LyricInfoTrackMatcherTest {
         assertFalse(LyricInfoTrackMatcher.hasHardIdentityChange("id-1", 240_000L, "", 0L));
     }
 
+    @Test
+    public void truncatedBluetoothPrefixAndBilingualCombinedLineMatchSafely() {
+        LyricInfoContract.Payload song = netEasePayload(
+                "勇气", "梁静茹",
+                "[00:01.00]作词：瑞业\n[00:10.00]我们都需要勇气去相信会在一起\n[00:20.00]I will always love you forever\n",
+                "[00:20.00]我会永远爱你直到永远\n");
+
+        // Bluetooth-truncated prefix (>= 6 chars and >= 10 chars or >= 50% of line) matches.
+        assertTrue(LyricInfoTrackMatcher.isLiveLyricInTitleMutation(
+                song, null, "勇气", "梁静茹", "我们都需要勇气去相信", "梁静茹"));
+        assertTrue(LyricInfoTrackMatcher.isLiveLyricInTitleMutation(
+                song, null, "勇气", "梁静茹", "I will always love you", "梁静茹"));
+        // Combined bilingual live-lyric line starting with a full >=6 char line matches.
+        assertTrue(LyricInfoTrackMatcher.isLiveLyricInTitleMutation(
+                song, null, "勇气", "梁静茹", "我们都需要勇气去相信会在一起 We all need courage", "梁静茹"));
+        // Short word or mid-line substring stays rejected.
+        assertFalse(LyricInfoTrackMatcher.isLiveLyricInTitleMutation(
+                song, null, "勇气", "梁静茹", "Love", "梁静茹"));
+        assertFalse(LyricInfoTrackMatcher.isLiveLyricInTitleMutation(
+                song, null, "勇气", "梁静茹", "always love you", "梁静茹"));
+        // Credit/attribution line kept on the pre-cleanup payload matches.
+        assertTrue(LyricInfoTrackMatcher.isLiveLyricInTitleMutation(
+                song, null, "勇气", "梁静茹", "作词：瑞业", "梁静茹"));
+    }
+
     private static LyricInfoContract.Payload netEasePayload(
             String title,
             String artist,

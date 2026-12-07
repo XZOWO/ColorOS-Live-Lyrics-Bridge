@@ -272,4 +272,23 @@ public class ArtworkTrackIdentityPolicyTest {
         var otherAlbum = new ArtworkTrackIdentityPolicy.Metadata("", "Lyric line", "Song", "Other", 240_000);
         assertNotEquals("live_lyric_drift_retained", policy.diagnosticReason(lyricCard, otherAlbum, 1500));
     }
+
+    @Test public void weakFormWithEmptyAlbumIsRetainedWhenSameMediaIdAndDurationAgree() {
+        var policy = new ArtworkTrackIdentityPolicy(true);
+        var canonical = new ArtworkTrackIdentityPolicy.Metadata("ne-1", "Song", "Artist", "", 240_000);
+        policy.observe(card("Song"), canonical, 0);
+        var ready = policy.observe(card("Song"), canonical, 500);
+        assertTrue(ready.ready());
+
+        var lyricCard = new ArtworkCardIdentity("player-key", "pkg", "Lyric line", "Song");
+        var sameIdBlankAlbum = new ArtworkTrackIdentityPolicy.Metadata("ne-1", "Lyric line", "Song", "", 241_000);
+        assertEquals("live_lyric_drift_retained", policy.diagnosticReason(lyricCard, sameIdBlankAlbum, 1000));
+        var kept = policy.observe(lyricCard, sameIdBlankAlbum, 1000);
+        assertTrue(kept.ready());
+        assertFalse(kept.changed());
+        assertEquals(ready.generation(), kept.generation());
+
+        var differentIdBlankAlbum = new ArtworkTrackIdentityPolicy.Metadata("ne-2", "Lyric line", "Song", "", 240_000);
+        assertNotEquals("live_lyric_drift_retained", policy.diagnosticReason(lyricCard, differentIdBlankAlbum, 1500));
+    }
 }

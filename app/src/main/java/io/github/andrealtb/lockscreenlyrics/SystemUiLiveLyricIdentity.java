@@ -29,24 +29,46 @@ final class SystemUiLiveLyricIdentity {
         }
     }
 
-    // SystemUI media id for the current track. Seedling exposes only title/artist, so this is
-    // the strong identity used to reject a same-name cover captured for another track.
+    // SystemUI media id, duration, and pre-cleanup bound payload for the current track.
+    // Seedling exposes only title/artist, so media id/duration serve as strong anchors.
     private volatile String mediaId = "";
     private volatile long durationMs;
+    private volatile LyricInfoContract.Payload boundOriginalPayload;
     private volatile long lastLogAt;
 
     String mediaId() {
         return mediaId;
     }
 
+    long durationMs() {
+        return durationMs;
+    }
+
+    void rememberBoundOriginalPayload(
+            LyricInfoContract.Payload originalPayload,
+            LyricInfoContract.Payload cleanedPayload) {
+        boundOriginalPayload = originalPayload != null ? originalPayload : cleanedPayload;
+    }
+
+    void clearBoundOriginalPayload() {
+        boundOriginalPayload = null;
+    }
+
+    LyricInfoContract.Payload matchingPayload(LyricInfoContract.Payload fallbackPayload) {
+        LyricInfoContract.Payload original = boundOriginalPayload;
+        return original != null ? original : fallbackPayload;
+    }
+
     void clear() {
         mediaId = "";
         durationMs = 0L;
+        boundOriginalPayload = null;
     }
 
     /**
      * Records the anchors of a SystemUI metadata load and resolves its identity. A live-lyric
-     * reading is vetoed when the media ID or the duration says this is another track.
+     * reading relying on the previous track's identity is vetoed when the media ID or the duration
+     * says this is another track.
      *
      * @param boundPayload    the payload bound to {@code stableTitle}/{@code stableArtist}
      * @param incomingPayload the payload carried by this metadata, or {@code null}
@@ -64,15 +86,50 @@ final class SystemUiLiveLyricIdentity {
         long previousDurationMs = durationMs;
         mediaId = incomingMediaId == null ? "" : incomingMediaId;
         durationMs = Math.max(0L, incomingDurationMs);
+        boolean hardIdentityChanged = LyricInfoTrackMatcher.hasHardIdentityChange(
+                previousMediaId, previousDurationMs, mediaId, durationMs);
+        boolean sameNonEmptyMediaId = !mediaId.isEmpty() && mediaId.equals(previousMediaId);
+        boolean durationCompatible = previousDurationMs <= 0L
+                || durationMs <= 0L
+                || Math.abs(previousDurationMs - durationMs)
+                        <= LyricInfoTrackMatcher.LIVE_LYRIC_DURATION_TOLERANCE_MS;
         LyricInfoTrackMatcher.LiveLyricIdentity basis = LyricInfoTrackMatcher.classifyLiveLyricInTitle(
                 boundPayload, incomingPayload, stableTitle, stableArtist, title, artist);
-        if (basis != LyricInfoTrackMatcher.LiveLyricIdentity.NONE
-                && LyricInfoTrackMatcher.hasHardIdentityChange(
-                        previousMediaId, previousDurationMs, mediaId, durationMs)) {
+        boolean blankInterludePreserveAnchors = false;
+        if (basis == LyricInfoTrackMatcher.LiveLyricIdentity.NONE
+                && TrackIdentity.isBlankDisplayText(title)
+                && !TrackIdentity.isBlankDisplayText(stableTitle)
+                && !hardIdentityChanged) {
+            if (TrackIdentity.isBlankTitleSameTrackMutation(stableTitle, stableArtist, title, artist)) {
+                basis = LyricInfoTrackMatcher.LiveLyricIdentity.STABLE_TRACK;
+            } else {
+                blankInterludePreserveAnchors = true;
+            }
+        }
+        if (basis == LyricInfoTrackMatcher.LiveLyricIdentity.NONE
+                && sameNonEmptyMediaId
+                && durationCompatible
+                && !TrackIdentity.isBlankDisplayText(stableTitle)
+                && !TrackIdentity.isBlankDisplayText(title)
+                && TrackIdentity.isWeakLiveLyricInTitleIdentity(
+                        stableTitle, stableArtist, title, artist)) {
+            basis = LyricInfoTrackMatcher.LiveLyricIdentity.STABLE_TRACK;
+        }
+        boolean usesPreviousTrackAnchor =
+                basis == LyricInfoTrackMatcher.LiveLyricIdentity.STABLE_TRACK
+                        || (basis == LyricInfoTrackMatcher.LiveLyricIdentity.PAYLOAD_TRACK
+                        && incomingPayload == null);
+        if (usesPreviousTrackAnchor && hardIdentityChanged) {
             log("load", basis, true, title, artist);
             basis = LyricInfoTrackMatcher.LiveLyricIdentity.NONE;
         }
         if (basis == LyricInfoTrackMatcher.LiveLyricIdentity.STABLE_TRACK) {
+            if (mediaId.isEmpty() && !previousMediaId.isEmpty()) {
+                mediaId = previousMediaId;
+            }
+            if (durationMs <= 0L && previousDurationMs > 0L) {
+                durationMs = previousDurationMs;
+            }
             log("load", basis, false, stableTitle, stableArtist);
             return new Resolution(basis, stableTitle, stableArtist);
         }
@@ -80,6 +137,14 @@ final class SystemUiLiveLyricIdentity {
             LyricInfoContract.Payload named = incomingPayload != null ? incomingPayload : boundPayload;
             log("load", basis, false, named.songName, named.artist);
             return new Resolution(basis, named.songName, named.artist);
+        }
+        if (blankInterludePreserveAnchors) {
+            if (mediaId.isEmpty() && !previousMediaId.isEmpty()) {
+                mediaId = previousMediaId;
+            }
+            if (durationMs <= 0L && previousDurationMs > 0L) {
+                durationMs = previousDurationMs;
+            }
         }
         return new Resolution(basis, title, artist);
     }
